@@ -1,97 +1,139 @@
-# v3.lua
---[[ v3 script | Delta + Real ]]
-local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local LocalPlayer = Players.LocalPlayer
+Lua
 
--- Универсальный идентификатор инжектора
-local function getExecutor()
-    if syn then return "Synapse" end
-    if KRNL_LOADED then return "Krnl" end
-    if is_sirhurt_closure then return "SirHurt" end
-    if identifyexecutor then
-        local ok, name = pcall(identifyexecutor)
-        if ok then return name end
-    end
-    return "Unknown"
-end
 
-local exec = getExecutor()
-print("[v3] Executor:", exec)
 
--- Состояние
-local state = {
-    speed = false,
-    teleport = false,
-    highlight = true
+--[[
+    EMOTE-CANCEL SPEED GLITCH  (клиентский скрипт)
+    Цепочка: эмоция -> ~50% анимации -> экипировка предмета -> снятие -> слайд + буст
+
+    Куда вставлять: экзекьютор (клиентская сторона).
+    В Studio работает, но там physics/ownership не как в живой игре -  тестируй на сервере.
+]]
+
+local Players          = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+
+-- ================== НАСТРОЙКИ ==================
+local CONFIG = {
+    -- по каким словам в имени анимации узнаём "ту самую" эмоцию
+    EmoteKeywords   = { "Moonwalk", "Dance", "Emote", "Wave" },
+
+    CancelRatio     = 0.50,  -- на какой доле анимации дёргать предмет (0.5 = половина)
+    UnequipDelay    = 0.05,  -- пауза между экипировкой и снятием (сек)
+
+    BoostSpeed      = true,  -- кратко поднять WalkSpeed (если сервер доверяет клиенту)
+    BoostMultiplier = 1.6,
+    BoostTime       = 0.45,
+
+    SpamAfterEmote  = false, -- повторить цепочку 2-3 раза подряд
+    RepeatCount     = 3,
+    RepeatDelay     = 0.08,
+
+    ToggleKey       = Enum.KeyCode.F, -- включить/выключить
 }
+-- ===============================================
 
-local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-local HRP = Character:WaitForChild("HumanoidRootPart")
-local Humanoid = Character:WaitForChild("Humanoid")
+local enabled   = true
+local baseSpeed = nil
 
--- Подсветка
-local function makeHighlight()
-    local h = Instance.new("Highlight")
-    h.Name = "v3_Highlight"
-    h.Parent = Character
-    h.FillColor = Color3.fromRGB(138, 43, 226)
-    h.OutlineColor = Color3.fromRGB(255, 255, 255)
-    h.FillTransparency = 0.5
-    return h
+local function getHumanoid()
+    local char = player.Character or player.CharacterAdded:Wait()
+    return char:FindFirstChildOfClass("Humanoid")
 end
-local hl = makeHighlight()
 
--- Спидхак
-local function setSpeed(on)
-    if on then
-        Humanoid.WalkSpeed = 120
-    else
-        Humanoid.WalkSpeed = 16
+local function pickTool()
+    local backpack = player:FindFirstChildOfClass("Backpack")
+    if not backpack then return nil end
+    -- приоритет предмету с "GG" в имени, иначе любой Tool
+    for _, t in ipairs(backpack:GetChildren()) do
+        if t:IsA("Tool") and string.find(string.lower(t.Name), "gg", 1, true) then
+            return t
+        end
+    end
+    return backpack:FindFirstChildOfClass("Tool")
+end
+
+local function boost(hum)
+    if not CONFIG.BoostSpeed then return end
+    baseSpeed = baseSpeed or hum.WalkSpeed
+    hum.WalkSpeed = baseSpeed * CONFIG.BoostMultiplier
+    task.delay(CONFIG.BoostTime, function()
+        if hum and hum.Parent then
+            hum.WalkSpeed = baseSpeed
+        end
+    end)
+end
+
+local function doGlitch()
+    local hum = getHumanoid()
+    if not hum then return end
+
+    local tool = pickTool()
+    if not tool then return end
+
+    hum:EquipTool(tool)          -- отменяет эмоцию + перекидывает ownership
+    task.wait(CONFIG.UnequipDelay)
+    hum:UnequipTools()           -- возвращаем в бэкпак
+    boost(hum)
+end
+
+local function fireGlitch()
+    doGlitch()
+    if CONFIG.SpamAfterEmote then
+        for _ = 2, CONFIG.RepeatCount do
+            task.wait(CONFIG.RepeatDelay)
+            doGlitch()
+        end
     end
 end
 
--- Телепорт к случайной точке (пример)
-local function teleport()
-    local pos = Vector3.new(math.random(-100,100), 50, math.random(-100,100))
-    HRP.CFrame = CFrame.new(pos)
+local function watchAnimations(hum)
+    local animator = hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5)
+    if not animator then return end
+
+    animator.AnimationPlayed:Connect(function(track)
+        if not enabled then return end
+
+        local name = ""
+        if track.Animation then name = track.Animation.Name end
+        local low = string.lower(name)
+
+        local isEmote = false
+        for _, kw in ipairs(CONFIG.EmoteKeywords) do
+            if string.find(low, string.lower(kw), 1, true) then
+                isEmote = true
+                break
+            end
+        end
+        if not isEmote then return end
+
+        -- ждём нужную долю анимации и рвём её предметом
+        task.delay(track.Length * CONFIG.CancelRatio, fireGlitch)
+    end)
 end
 
--- GUI
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "v3_GUI"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
-local Frame = Instance.new("Frame")
-Frame.Size = UDim2.new(0, 200, 0, 160)
-Frame.Position = UDim2.new(0, 10, 0, 100)
-Frame.BackgroundColor3 = Color3.fromRGB(20,20,20)
-Frame.BackgroundTransparency = 0.2
-Frame.Parent = ScreenGui
-
-local function makeButton(text, y, callback)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, 180, 0, 30)
-    b.Position = UDim2.new(0, 10, 0, y)
-    b.Text = text
-    b.TextColor3 = Color3.fromRGB(255,255,255)
-    b.BackgroundColor3 = Color3.fromRGB(60,60,60)
-    b.Parent = Frame
-    b.MouseButton1Click:Connect(callback)
-    return b
+-- хук на персонажа (включая респавн)
+local function onCharacter(char)
+    local hum = char:WaitForChild("Humanoid", 10)
+    if hum then
+        baseSpeed = hum.WalkSpeed
+        watchAnimations(hum)
+    end
 end
 
-makeButton("Спидхак", 10, function() state.speed = not state.speed; setSpeed(state.speed) end)
-makeButton("Телепорт", 50, function() teleport() end)
-makeButton("Подсветка", 90, function() hl.Enabled = not hl.Enabled end)
+if player.Character then onCharacter(player.Character) end
+player.CharacterAdded:Connect(onCharacter)
 
--- Горячие клавиши
-UIS.InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == Enum.KeyCode.F then
-        state.speed = not state.speed
-        setSpeed(state.speed)
+-- ручной запуск / вкл-выкл
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == CONFIG.ToggleKey then
+        enabled = not enabled
     end
 end)
+
+-- если эмоцию по имени не поймало (кастомные анимации) -  дергай вручную:
+-- fireGlitch()
+return "loaded"

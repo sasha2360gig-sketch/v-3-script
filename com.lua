@@ -1,139 +1,76 @@
-Lua
-
-
-
---[[
-    EMOTE-CANCEL SPEED GLITCH  (клиентский скрипт)
-    Цепочка: эмоция -> ~50% анимации -> экипировка предмета -> снятие -> слайд + буст
-
-    Куда вставлять: экзекьютор (клиентская сторона).
-    В Studio работает, но там physics/ownership не как в живой игре -  тестируй на сервере.
-]]
-
-local Players          = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-
-local player = Players.LocalPlayer
-
--- ================== НАСТРОЙКИ ==================
-local CONFIG = {
-    -- по каким словам в имени анимации узнаём "ту самую" эмоцию
-    EmoteKeywords   = { "Moonwalk", "Dance", "Emote", "Wave" },
-
-    CancelRatio     = 0.50,  -- на какой доле анимации дёргать предмет (0.5 = половина)
-    UnequipDelay    = 0.05,  -- пауза между экипировкой и снятием (сек)
-
-    BoostSpeed      = true,  -- кратко поднять WalkSpeed (если сервер доверяет клиенту)
-    BoostMultiplier = 1.6,
-    BoostTime       = 0.45,
-
-    SpamAfterEmote  = false, -- повторить цепочку 2-3 раза подряд
-    RepeatCount     = 3,
-    RepeatDelay     = 0.08,
-
-    ToggleKey       = Enum.KeyCode.F, -- включить/выключить
-}
--- ===============================================
-
-local enabled   = true
-local baseSpeed = nil
-
-local function getHumanoid()
-    local char = player.Character or player.CharacterAdded:Wait()
-    return char:FindFirstChildOfClass("Humanoid")
+local player = game:GetService("Players").LocalPlayer
+local RunService = game:GetService("RunService")
+local character
+local root
+local enabled = false
+local axisModel
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+local button = Instance.new("TextButton")
+button.Size = UDim2.new(0,120,0,40)
+button.Position = UDim2.new(0,10,0,10)
+button.Text = "COM OFF"
+button.BackgroundColor3 = Color3.fromRGB(40,40,40)
+button.TextColor3 = Color3.new(1,1,1)
+button.Parent = gui
+local function updateCharacter(char)
+character = char
+root = char:WaitForChild("HumanoidRootPart")
+local humanoid = char:WaitForChild("Humanoid")
+humanoid.Died:Connect(function()
+enabled = false
+button.Text = "COM OFF"
+if axisModel then
+axisModel:Destroy()
+axisModel = nil
 end
-
-local function pickTool()
-    local backpack = player:FindFirstChildOfClass("Backpack")
-    if not backpack then return nil end
-    -- приоритет предмету с "GG" в имени, иначе любой Tool
-    for _, t in ipairs(backpack:GetChildren()) do
-        if t:IsA("Tool") and string.find(string.lower(t.Name), "gg", 1, true) then
-            return t
-        end
-    end
-    return backpack:FindFirstChildOfClass("Tool")
-end
-
-local function boost(hum)
-    if not CONFIG.BoostSpeed then return end
-    baseSpeed = baseSpeed or hum.WalkSpeed
-    hum.WalkSpeed = baseSpeed * CONFIG.BoostMultiplier
-    task.delay(CONFIG.BoostTime, function()
-        if hum and hum.Parent then
-            hum.WalkSpeed = baseSpeed
-        end
-    end)
-end
-
-local function doGlitch()
-    local hum = getHumanoid()
-    if not hum then return end
-
-    local tool = pickTool()
-    if not tool then return end
-
-    hum:EquipTool(tool)          -- отменяет эмоцию + перекидывает ownership
-    task.wait(CONFIG.UnequipDelay)
-    hum:UnequipTools()           -- возвращаем в бэкпак
-    boost(hum)
-end
-
-local function fireGlitch()
-    doGlitch()
-    if CONFIG.SpamAfterEmote then
-        for _ = 2, CONFIG.RepeatCount do
-            task.wait(CONFIG.RepeatDelay)
-            doGlitch()
-        end
-    end
-end
-
-local function watchAnimations(hum)
-    local animator = hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5)
-    if not animator then return end
-
-    animator.AnimationPlayed:Connect(function(track)
-        if not enabled then return end
-
-        local name = ""
-        if track.Animation then name = track.Animation.Name end
-        local low = string.lower(name)
-
-        local isEmote = false
-        for _, kw in ipairs(CONFIG.EmoteKeywords) do
-            if string.find(low, string.lower(kw), 1, true) then
-                isEmote = true
-                break
-            end
-        end
-        if not isEmote then return end
-
-        -- ждём нужную долю анимации и рвём её предметом
-        task.delay(track.Length * CONFIG.CancelRatio, fireGlitch)
-    end)
-end
-
--- хук на персонажа (включая респавн)
-local function onCharacter(char)
-    local hum = char:WaitForChild("Humanoid", 10)
-    if hum then
-        baseSpeed = hum.WalkSpeed
-        watchAnimations(hum)
-    end
-end
-
-if player.Character then onCharacter(player.Character) end
-player.CharacterAdded:Connect(onCharacter)
-
--- ручной запуск / вкл-выкл
-UserInputService.InputBegan:Connect(function(input, processed)
-    if processed then return end
-    if input.KeyCode == CONFIG.ToggleKey then
-        enabled = not enabled
-    end
 end)
-
--- если эмоцию по имени не поймало (кастомные анимации) -  дергай вручную:
--- fireGlitch()
-return "loaded"
+end
+player.CharacterAdded:Connect(updateCharacter)
+if player.Character then
+updateCharacter(player.Character)
+end
+local function createAxis()
+axisModel = Instance.new("Model")
+axisModel.Parent = workspace
+local function makePart(size, color)
+local p = Instance.new("Part")
+p.Size = size
+p.Color = color
+p.Material = Enum.Material.Neon
+p.Anchored = true
+p.CanCollide = false
+p.Parent = axisModel
+return p
+end
+local x = makePart(Vector3.new(3,0.3,0.3),Color3.fromRGB(255,0,0))
+local y = makePart(Vector3.new(0.3,3,0.3),Color3.fromRGB(0,255,0))
+local z = makePart(Vector3.new(0.3,0.3,3),Color3.fromRGB(0,0,255))
+RunService.RenderStepped:Connect(function()
+if enabled and root then
+local pos = root.AssemblyCenterOfMass
+local rot = root.CFrame - root.Position
+local cf = CFrame.new(pos) * rot
+x.CFrame = cf
+y.CFrame = cf
+z.CFrame = cf
+end
+end)
+end
+button.MouseButton1Click:Connect(function()
+enabled = not enabled
+if enabled then
+button.Text = "ON"
+if not axisModel then
+createAxis()
+end
+else
+button.Text = "COM OFF"
+if axisModel then
+axisModel:Destroy()
+axisModel = nil
+end
+end
+end)gui.ResetOnSpawn
